@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+
+{% block content %}
+<section class="hero">
+  <h1>Where should every chip in the world come from?</h1>
+  <p class="sub">
+    A three-stage linear program over the global semiconductor supply chain:
+    wafer suppliers → fabs → assembly → markets. Find the cheapest network plan,
+    then break it — take Taiwan offline and watch the cost of a chip change.
+  </p>
+</section>
+
+<section class="card">
+  <h2>Scenarios</h2>
+  {% for s in scenarios %}
+    <div class="scenario-row">
+      <a href="{{ url_for('scenario', scenario_id=s.id) }}"><strong>{{ s.name }}</strong></a>
+      <span class="muted">{{ s.node_count }} nodes</span>
+    </div>
+  {% endfor %}
+
+  <form action="{{ url_for('new_scenario') }}" method="post" class="inline-form">
+    <input type="text" name="name" placeholder="New scenario name..." required>
+    <button type="submit" class="btn">Create</button>
+  </form>
+</section>
+{% endblock %}

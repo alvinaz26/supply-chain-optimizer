@@ -1,0 +1,195 @@
+{% extends "base.html" %}
+{% block title %}{{ scn.name }} — Chip Chain Optimizer{% endblock %}
+
+{% block content %}
+<section class="page-header">
+  <div>
+    <h1>{{ scn.name }}</h1>
+    <p class="muted">Freight rate: ${{ scn.rate }} per unit-mile ·
+       units are thousands of wafer-equivalents per month</p>
+  </div>
+  <a class="btn" href="{{ url_for('stress', scenario_id=scn.id) }}">Run stress test</a>
+</section>
+
+<!-- ── What-if controls ───────────────────────────────────────────── -->
+<section class="card">
+  <h2>What-if scenario</h2>
+  <div class="shock-row">
+    <a class="chip {{ 'chip-active' if not shock }}"
+       href="{{ url_for('scenario', scenario_id=scn.id, mult=mult if mult != 1.0 else none) }}">No shock</a>
+    {% for c in shock_presets %}
+      <a class="chip chip-danger {{ 'chip-active' if shock == c }}"
+         href="{{ url_for('scenario', scenario_id=scn.id, shock=c, mult=mult if mult != 1.0 else none) }}">{{ c }} offline</a>
+    {% endfor %}
+
+    <form method="get" action="{{ url_for('scenario', scenario_id=scn.id) }}" class="mult-form">
+      {% if shock %}<input type="hidden" name="shock" value="{{ shock }}">{% endif %}
+      <label class="muted">Demand ×</label>
+      <input type="number" name="mult" step="0.1" min="0.1" max="3" value="{{ mult }}">
+      <button type="submit" class="btn-outline">Apply</button>
+    </form>
+  </div>
+</section>
+
+<!-- ── Results ────────────────────────────────────────────────────── -->
+{% if result.status == 'optimal' %}
+  <section class="metric-grid">
+    <div class="metric">
+      <span class="metric-label">Total network cost / mo</span>
+      <span class="metric-value">{{ (result.total_cost * 1000)|money }}</span>
+    </div>
+    <div class="metric">
+      <span class="metric-label">Cost per unit</span>
+      <span class="metric-value">${{ result.cost_per_unit }}</span>
+    </div>
+    <div class="metric">
+      <span class="metric-label">Demand served</span>
+      <span class="metric-value">{{ result.total_demand|int }}k</span>
+    </div>
+    {% if baseline %}
+    <div class="metric">
+      <span class="metric-label">vs. baseline</span>
+      <span class="metric-value {{ 'delta-bad' if result.total_cost > baseline else 'delta-good' }}">
+        {{ '%+.1f%%'|format((result.total_cost - baseline) / baseline * 100) }}
+      </span>
+    </div>
+    {% endif %}
+  </section>
+
+  <section class="card chart-card"><div id="map"></div></section>
+
+  <div class="two-panel">
+    <section class="card chart-card"><div id="util"></div></section>
+
+    <div>
+      {% if result.expansion %}
+      <section class="card">
+        <h2>Expansion advisor</h2>
+        <p class="muted" style="margin-bottom:.6rem">Binding constraints ranked by
+        marginal value — $ saved per month for each extra unit of capacity
+        (from the LP's dual values).</p>
+        <table class="data-table">
+          {% for e in result.expansion %}
+            <tr><td>{{ e.node }}</td><td>${{ e.savings }}/unit·mo</td></tr>
+          {% endfor %}
+        </table>
+      </section>
+      {% endif %}
+
+      {% if result.shadow_prices %}
+      <section class="card">
+        <h2>Marginal cost by market</h2>
+        <p class="muted" style="margin-bottom:.6rem">Shadow price of each demand
+        constraint — what one additional unit of demand would cost to serve.</p>
+        <table class="data-table">
+          {% for s in result.shadow_prices %}
+            <tr><td>{{ s.market }}</td><td>${{ s.price }}/unit</td></tr>
+          {% endfor %}
+        </table>
+      </section>
+      {% endif %}
+    </div>
+  </div>
+
+  <section class="card">
+    <h2>Shipment plan</h2>
+    {% for stage_key, label in [('supplier_fab', 'Wafers → Fabs'),
+                                 ('fab_assembly', 'Fabs → Assembly'),
+                                 ('assembly_market', 'Assembly → Markets')] %}
+      <h3>{{ label }}</h3>
+      <table class="flow-table">
+        <thead><tr><th>From</th><th>To</th><th class="num">Qty (k)</th>
+                   <th class="num">$/unit</th><th class="num">Lane cost</th></tr></thead>
+        <tbody>
+          {% for f in result.flows[stage_key] %}
+            <tr>
+              <td>{{ f['from'] }}</td><td>{{ f['to'] }}</td>
+              <td class="num">{{ f.qty }}</td>
+              <td class="num">${{ f.unit_cost }}</td>
+              <td class="num">{{ (f.cost * 1000)|money }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    {% endfor %}
+  </section>
+
+{% elif result.status == 'infeasible' %}
+  <section class="card infeasible">
+    <h2>No feasible plan</h2>
+    <p>{{ result.reason }}</p>
+  </section>
+{% endif %}
+
+<!-- ── Network editor ─────────────────────────────────────────────── -->
+<section class="card">
+  <h2>Network editor</h2>
+
+  {% for stage, label in [('supplier', 'Wafer suppliers'), ('fab', 'Fabs'),
+                           ('assembly', 'Assembly / OSAT'), ('market', 'Markets')] %}
+  <h3>{{ label }}</h3>
+  <table class="edit-table">
+    <thead>
+      <tr>
+        <th>Name</th><th>Country</th>
+        <th class="num">{{ 'Demand (k)' if stage == 'market' else 'Capacity (k)' }}</th>
+        {% if stage != 'market' %}<th class="num">$/unit</th>{% endif %}
+        <th></th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for n in nodes[stage] %}
+      <tr class="{{ 'row-off' if not n.active }}">
+        <td>{{ n.name }}</td>
+        <td class="muted">{{ n.country }}</td>
+        <td class="num">{{ (n.demand if stage == 'market' else n.capacity)|int }}</td>
+        {% if stage != 'market' %}<td class="num">${{ n.unit_cost }}</td>{% endif %}
+        <td class="row-actions">
+          <form method="post" action="{{ url_for('toggle_node', node_id=n.id) }}">
+            <button class="mini-btn" title="Toggle on/off">{{ 'off' if n.active else 'on' }}</button>
+          </form>
+          <form method="post" action="{{ url_for('delete_node', node_id=n.id) }}"
+                onsubmit="return confirm('Delete {{ n.name }}?')">
+            <button class="mini-btn mini-danger" title="Delete">✕</button>
+          </form>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% endfor %}
+
+  <h3>Add a node</h3>
+  <form method="post" action="{{ url_for('add_node', scenario_id=scn.id) }}" class="add-form">
+    <select name="stage">
+      <option value="supplier">Wafer supplier</option>
+      <option value="fab">Fab</option>
+      <option value="assembly">Assembly / OSAT</option>
+      <option value="market">Market</option>
+    </select>
+    <input name="name" placeholder="Name" required>
+    <input name="country" placeholder="Country">
+    <input name="lat" placeholder="Lat" required>
+    <input name="lon" placeholder="Lon" required>
+    <input name="capacity" placeholder="Capacity (k)">
+    <input name="demand" placeholder="Demand (k)">
+    <input name="unit_cost" placeholder="$/unit">
+    <button type="submit" class="btn">Add</button>
+  </form>
+
+  <form method="post" action="{{ url_for('set_rate', scenario_id=scn.id) }}" class="inline-form">
+    <label class="muted">Freight rate ($/unit-mile)</label>
+    <input type="number" name="rate" step="0.0005" min="0" value="{{ scn.rate }}">
+    <button type="submit" class="btn-outline">Update</button>
+  </form>
+</section>
+
+{% if map_json %}
+<script>
+  const mapFig = {{ map_json|safe }};
+  Plotly.newPlot('map', mapFig.data, mapFig.layout, {responsive: true, displayModeBar: false});
+  const utilFig = {{ util_json|safe }};
+  Plotly.newPlot('util', utilFig.data, utilFig.layout, {responsive: true, displayModeBar: false});
+</script>
+{% endif %}
+{% endblock %}

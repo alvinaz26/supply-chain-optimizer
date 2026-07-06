@@ -1,0 +1,53 @@
+{% extends "base.html" %}
+{% block title %}Stress test — {{ scn.name }}{% endblock %}
+
+{% block content %}
+<section class="page-header">
+  <div>
+    <h1>Stress test report</h1>
+    <p class="muted">{{ scn.name }} — every disruption scenario, re-optimized from scratch.
+       Demand never disappears when a region goes offline; that's the point.</p>
+  </div>
+  <a class="btn-outline" href="{{ url_for('scenario', scenario_id=scn.id) }}">← Back to network</a>
+</section>
+
+<section class="card">
+  <table class="stress-table">
+    <thead>
+      <tr><th>Scenario</th><th>Feasible?</th>
+          <th class="num">Total cost / mo</th><th class="num">vs. baseline</th></tr>
+    </thead>
+    <tbody>
+      {% for r in rows %}
+      <tr>
+        <td><strong>{{ r.label }}</strong></td>
+        {% if r.status == 'optimal' %}
+          <td class="ok">✓</td>
+          <td class="num">{{ (r.cost * 1000)|money }}</td>
+          <td class="num">
+            {% if r.delta_pct is defined %}
+              <span class="{{ 'delta-bad' if r.delta_pct > 0 else 'delta-good' }}">
+                {{ '%+.1f%%'|format(r.delta_pct) }}</span>
+            {% else %}—{% endif %}
+          </td>
+        {% else %}
+          <td class="fail">✕ infeasible</td>
+          <td colspan="2" class="muted">{{ r.reason }}</td>
+        {% endif %}
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</section>
+
+<section class="card">
+  <h2>How to read this</h2>
+  <p class="muted">
+    Each row removes a region's suppliers, fabs, and assembly plants (or scales
+    demand) and re-solves the entire linear program. "vs. baseline" is the pure
+    cost of that disruption — the premium the world pays when that region goes
+    dark. An infeasible row means demand physically cannot be met with the
+    remaining capacity, at any price.
+  </p>
+</section>
+{% endblock %}
