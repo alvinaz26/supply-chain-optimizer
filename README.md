@@ -32,6 +32,10 @@ wafer suppliers ──> fabs ──> assembly/test (OSAT) ──> end markets
   one more unit of demand costs to serve in each region
 - **Fully editable network** — add/remove/toggle any node, change the freight
   rate, create scenarios from scratch; everything persists in SQLite
+- **Interactive 3D industry map** — 26 real companies (ASML, TSMC, Shin-Etsu,
+  Arm, SK Hynix...) as clickable spheres in a rotatable Three.js graph, with
+  the supplier relationship written on every connecting line and a profile
+  panel explaining why each player matters
 
 ## Findings from the sample network
 
