@@ -1,0 +1,244 @@
+{% extends "base.html" %}
+{% block title %}Industry Map — Chip Chain Optimizer{% endblock %}
+
+{% block content %}
+<section class="page-header">
+  <div>
+    <h1>The Semiconductor Industry, Connected</h1>
+    <p class="muted">Every major player and how they depend on each other.
+       Drag to rotate · scroll to zoom · right-drag to pan · click a company to read about it.</p>
+  </div>
+</section>
+
+<div class="legend" id="legend"></div>
+
+<div class="graph-wrap">
+  <div id="graph3d"></div>
+
+  <aside class="info-panel" id="info-panel">
+    <div class="info-hint">
+      <h2>Explore the chain</h2>
+      <p class="muted">Click any sphere to see who they are and why they matter.
+      The text on each line explains the relationship.</p>
+      <p class="muted">Try following one path: polysilicon → Shin-Etsu → TSMC → ASE →
+      a phone in someone's pocket.</p>
+    </div>
+    <div class="info-content" id="info-content" style="display:none">
+      <span class="group-chip" id="info-group"></span>
+      <h2 id="info-name"></h2>
+      <p id="info-desc"></p>
+      <h3>Connections</h3>
+      <ul id="info-links"></ul>
+    </div>
+  </aside>
+</div>
+
+<script type="module">
+import ForceGraph3D from "https://esm.sh/3d-force-graph@1.73.4";
+import SpriteText from "https://esm.sh/three-spritetext@1.8.2";
+
+// ── The industry ────────────────────────────────────────────────────────────
+const GROUPS = {
+  materials: { label: "Raw materials",      color: "#a1887f" },
+  wafers:    { label: "Wafer makers",       color: "#64b5f6" },
+  equipment: { label: "Equipment",          color: "#ab47bc" },
+  design:    { label: "Design software & IP", color: "#26c6da" },
+  fabless:   { label: "Fabless designers",  color: "#ff9800" },
+  foundry:   { label: "Foundries & IDMs",   color: "#ef5350" },
+  memory:    { label: "Memory",             color: "#ec407a" },
+  osat:      { label: "Assembly & test",    color: "#26a69a" },
+  market:    { label: "End markets",        color: "#90a4ae" },
+};
+
+const nodes = [
+  { id: "Polysilicon & gases", group: "materials", size: 6, desc: "The raw ingredients: hyper-pure polysilicon (99.9999999% pure), neon for lasers, photoresist chemicals, and specialty gases. Quiet chokepoints — the 2022 war in Ukraine disrupted neon supply overnight." },
+
+  { id: "Shin-Etsu", group: "wafers", size: 7, desc: "Japanese chemical giant and the world's largest silicon wafer maker. Turns polysilicon into mirror-polished 300mm wafers — the blank canvases every chip is printed on. Also a leading photoresist supplier." },
+  { id: "SUMCO", group: "wafers", size: 6, desc: "Japan's #2 wafer producer. Together with Shin-Etsu, Japan controls over half of global wafer supply — a concentration few people talk about compared to Taiwan's fabs." },
+
+  { id: "Zeiss SMT", group: "equipment", size: 5, desc: "German optics maker that produces the mirrors inside ASML's EUV machines — polished so precisely that if one were scaled to the size of Germany, its biggest bump would be under a millimeter. ASML literally cannot build EUV without Zeiss." },
+  { id: "ASML", group: "equipment", size: 9, desc: "Dutch company with a 100% monopoly on EUV lithography — the $200M+ machines that print the smallest chip features. Every advanced chip on Earth passes through an ASML machine. Arguably the most important company most people have never heard of." },
+  { id: "Applied Materials", group: "equipment", size: 6, desc: "The largest US semiconductor equipment maker. Supplies deposition, etch, and ion implant tools — the machines that build up and carve away the dozens of material layers on a wafer." },
+  { id: "Lam Research", group: "equipment", size: 5, desc: "US equipment maker specializing in etch and deposition, especially critical for memory chips with their deep 3D structures." },
+  { id: "Tokyo Electron", group: "equipment", size: 5, desc: "Japan's biggest chip equipment maker — dominant in coater/developers that apply photoresist before lithography. Works hand-in-glove with ASML's machines." },
+  { id: "KLA", group: "equipment", size: 5, desc: "The inspection specialist. KLA's tools find defects smaller than a virus on wafers mid-production. Without yield management, advanced fabs would lose billions to invisible flaws." },
+
+  { id: "Arm", group: "design", size: 6, desc: "British company that licenses CPU architectures rather than making chips. Nearly every smartphone processor on Earth — Apple's, Qualcomm's, Samsung's — is built on Arm's instruction set." },
+  { id: "Synopsys", group: "design", size: 5, desc: "The largest EDA (electronic design automation) company. Modern chips have tens of billions of transistors — impossible to design by hand. Synopsys software is where chips are born." },
+  { id: "Cadence", group: "design", size: 5, desc: "The other half of the EDA duopoly. Together with Synopsys, two US companies control the software every chip designer in the world depends on — a major lever in export controls." },
+
+  { id: "NVIDIA", group: "fabless", size: 8, desc: "Designs the GPUs powering the AI boom but owns no factories — the fabless model. Sends designs to TSMC, buys HBM memory from SK Hynix, and became one of the world's most valuable companies without fabricating a single chip itself." },
+  { id: "Apple", group: "fabless", size: 7, desc: "Designs its own A-series and M-series chips and buys TSMC's newest process capacity years in advance — often locking up an entire node's first year. TSMC's largest single customer." },
+  { id: "Qualcomm", group: "fabless", size: 6, desc: "Designs Snapdragon mobile processors and modems on Arm's architecture. Splits manufacturing between TSMC and Samsung depending on the generation." },
+  { id: "AMD", group: "fabless", size: 6, desc: "Went fabless in 2009 by spinning off its factories (which became GlobalFoundries) and now designs CPUs and GPUs fabricated at TSMC — the bet that saved the company." },
+
+  { id: "TSMC", group: "foundry", size: 10, desc: "Taiwan Semiconductor Manufacturing Company — the pure-play foundry that makes ~90% of the world's most advanced chips. The single most concentrated point of failure in the global economy, and the reason 'silicon shield' is a geopolitical term." },
+  { id: "Samsung Foundry", group: "foundry", size: 7, desc: "The only company competing with TSMC at the leading edge. Part of the Korean conglomerate that also dominates memory — it designs, fabricates, and assembles under one roof." },
+  { id: "Intel", group: "foundry", size: 7, desc: "The classic IDM — designs and manufactures its own chips. After falling behind TSMC in the 2010s, it's spending tens of billions on US and EU fabs to become a foundry for others too, backed by the CHIPS Act." },
+
+  { id: "SK Hynix", group: "memory", size: 6, desc: "Korean memory maker that won the race for HBM — the stacked high-bandwidth memory bolted directly onto AI GPUs. Every NVIDIA H100 carries SK Hynix silicon beside it." },
+  { id: "Micron", group: "memory", size: 5, desc: "The only major US memory manufacturer. Makes DRAM and NAND for everything from data centers to phones — and a bargaining chip in US-China trade tensions." },
+
+  { id: "ASE", group: "osat", size: 6, desc: "Taiwan's ASE is the world's largest OSAT — outsourced assembly and test. Dices finished wafers into chips, wires and packages them, and tests every part. The unglamorous stage where a wafer becomes a product." },
+  { id: "Amkor", group: "osat", size: 5, desc: "US-headquartered OSAT with plants across Korea, the Philippines, Vietnam, and now Arizona — the packaging leg of the effort to rebuild a US supply chain." },
+
+  { id: "AI data centers", group: "market", size: 7, desc: "The demand engine of the 2020s. Hyperscalers buying accelerators by the hundred thousand pulled the entire chain — from HBM to CoWoS packaging capacity — into shortage." },
+  { id: "Smartphones & consumer", group: "market", size: 6, desc: "Still the largest chip market by volume: over a billion phones a year, each carrying a leading-edge SoC, modem, memory, and dozens of smaller chips." },
+  { id: "Automotive", group: "market", size: 5, desc: "Cars now carry thousands of chips — mostly older, cheaper nodes. The 2021 auto chip shortage proved that 'lagging edge' capacity matters as much as the leading edge." },
+];
+
+const links = [
+  { source: "Polysilicon & gases", target: "Shin-Etsu", label: "ultra-pure polysilicon ingots" },
+  { source: "Polysilicon & gases", target: "SUMCO", label: "ultra-pure polysilicon" },
+  { source: "Shin-Etsu", target: "TSMC", label: "polished 300mm wafers" },
+  { source: "Shin-Etsu", target: "Samsung Foundry", label: "300mm wafers + photoresist" },
+  { source: "SUMCO", target: "TSMC", label: "300mm wafers" },
+  { source: "SUMCO", target: "Intel", label: "300mm wafers" },
+
+  { source: "Zeiss SMT", target: "ASML", label: "EUV mirror optics — sole source" },
+  { source: "ASML", target: "TSMC", label: "EUV lithography machines" },
+  { source: "ASML", target: "Samsung Foundry", label: "EUV machines" },
+  { source: "ASML", target: "Intel", label: "first High-NA EUV tools" },
+  { source: "Applied Materials", target: "TSMC", label: "deposition & etch tools" },
+  { source: "Applied Materials", target: "Intel", label: "process equipment" },
+  { source: "Lam Research", target: "Samsung Foundry", label: "etch systems" },
+  { source: "Lam Research", target: "SK Hynix", label: "3D memory etch tools" },
+  { source: "Tokyo Electron", target: "TSMC", label: "photoresist coaters" },
+  { source: "KLA", target: "TSMC", label: "defect inspection" },
+
+  { source: "Synopsys", target: "NVIDIA", label: "EDA design software" },
+  { source: "Synopsys", target: "Qualcomm", label: "design & verification tools" },
+  { source: "Cadence", target: "Apple", label: "EDA design software" },
+  { source: "Cadence", target: "AMD", label: "chip design tools" },
+  { source: "Arm", target: "Apple", label: "CPU architecture license" },
+  { source: "Arm", target: "Qualcomm", label: "instruction-set license" },
+
+  { source: "NVIDIA", target: "TSMC", label: "GPU designs → fabrication" },
+  { source: "Apple", target: "TSMC", label: "buys newest node capacity first" },
+  { source: "AMD", target: "TSMC", label: "CPU & GPU wafer orders" },
+  { source: "Qualcomm", target: "Samsung Foundry", label: "SoC & modem orders" },
+
+  { source: "SK Hynix", target: "NVIDIA", label: "HBM memory for AI GPUs" },
+  { source: "Micron", target: "Smartphones & consumer", label: "LPDDR & NAND memory" },
+
+  { source: "TSMC", target: "ASE", label: "wafers → dicing, packaging, test" },
+  { source: "Samsung Foundry", target: "Amkor", label: "advanced packaging overflow" },
+
+  { source: "NVIDIA", target: "AI data centers", label: "AI accelerators" },
+  { source: "Intel", target: "AI data centers", label: "Xeon server CPUs" },
+  { source: "Apple", target: "Smartphones & consumer", label: "iPhone & Mac silicon" },
+  { source: "Qualcomm", target: "Smartphones & consumer", label: "Snapdragon SoCs" },
+  { source: "ASE", target: "Smartphones & consumer", label: "packaged chips ship out" },
+  { source: "Amkor", target: "Automotive", label: "automotive-grade packages" },
+];
+
+// ── Legend ──────────────────────────────────────────────────────────────────
+const legend = document.getElementById("legend");
+Object.values(GROUPS).forEach(g => {
+  const el = document.createElement("span");
+  el.className = "legend-item";
+  el.innerHTML = `<span class="dot" style="background:${g.color}"></span>${g.label}`;
+  legend.appendChild(el);
+});
+
+// ── The 3D graph ────────────────────────────────────────────────────────────
+const wrap = document.getElementById("graph3d");
+
+const Graph = ForceGraph3D()(wrap)
+  .graphData({ nodes, links })
+  .width(wrap.clientWidth)
+  .height(620)
+  .backgroundColor("#131722")
+  .nodeVal(n => n.size)
+  .nodeColor(n => GROUPS[n.group].color)
+  .nodeLabel(n => `<div style="background:#1e222d;border:1px solid #2a2e39;border-radius:5px;
+                    padding:4px 10px;color:#f0f3fa;font-family:'Trebuchet MS',sans-serif;
+                    font-size:12px">${n.id}</div>`)
+  .nodeOpacity(0.95)
+  .linkColor(() => "#5a6070")
+  .linkOpacity(0.5)
+  .linkWidth(0.6)
+  .linkDirectionalParticles(2)         // little pulses show flow direction
+  .linkDirectionalParticleSpeed(0.004)
+  .linkDirectionalParticleWidth(1.4)
+  // The relationship text, written ON the line:
+  .linkThreeObjectExtend(true)
+  .linkThreeObject(link => {
+    const sprite = new SpriteText(link.label);
+    sprite.color = "#9aa0ae";
+    sprite.textHeight = 2.6;
+    sprite.material.depthWrite = false;
+    return sprite;
+  })
+  .linkPositionUpdate((sprite, { start, end }) => {
+    // keep the label at the midpoint of its line
+    Object.assign(sprite.position, {
+      x: (start.x + end.x) / 2,
+      y: (start.y + end.y) / 2,
+      z: (start.z + end.z) / 2,
+    });
+  })
+  .onNodeClick(node => {
+    // fly the camera toward the clicked node
+    const dist = 130;
+    const ratio = 1 + dist / Math.hypot(node.x, node.y, node.z);
+    Graph.cameraPosition(
+      { x: node.x * ratio, y: node.y * ratio, z: node.z * ratio },
+      node, 900);
+    showInfo(node);
+  })
+  .onBackgroundClick(() => hideInfo());
+
+// Spread the network out: strong repulsion between nodes, longer links.
+// Without this the force engine packs everything into one tight ball.
+Graph.d3Force("charge").strength(-320);
+Graph.d3Force("link").distance(70);
+
+// Start the camera far enough back to see something, then auto-frame
+// the whole chain once the force layout settles.
+Graph.cameraPosition({ x: 0, y: 0, z: 750 });
+let framed = false;
+Graph.onEngineStop(() => {
+  if (!framed) {
+    framed = true;
+    Graph.zoomToFit(800, 60);   // animate to fit every node in view
+  }
+});
+
+// ── Info panel ──────────────────────────────────────────────────────────────
+function showInfo(node) {
+  document.getElementById("info-content").style.display = "block";
+  document.querySelector(".info-hint").style.display = "none";
+  document.getElementById("info-name").textContent = node.id;
+  const g = GROUPS[node.group];
+  const chip = document.getElementById("info-group");
+  chip.textContent = g.label;
+  chip.style.borderColor = g.color;
+  chip.style.color = g.color;
+  document.getElementById("info-desc").textContent = node.desc;
+
+  const list = document.getElementById("info-links");
+  list.innerHTML = "";
+  links.forEach(l => {
+    const s = typeof l.source === "object" ? l.source.id : l.source;
+    const t = typeof l.target === "object" ? l.target.id : l.target;
+    if (s === node.id || t === node.id) {
+      const li = document.createElement("li");
+      const other = s === node.id ? t : s;
+      const arrow = s === node.id ? "→" : "←";
+      li.innerHTML = `<strong>${arrow} ${other}</strong><span>${l.label}</span>`;
+      list.appendChild(li);
+    }
+  });
+}
+
+function hideInfo() {
+  document.getElementById("info-content").style.display = "none";
+  document.querySelector(".info-hint").style.display = "block";
+}
+
+// Keep the graph sized to its container
+window.addEventListener("resize", () =>
+  Graph.width(wrap.clientWidth));
+</script>
+{% endblock %}
